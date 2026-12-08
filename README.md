@@ -6,6 +6,18 @@ A native Windows desktop application for practicing **Python, Java, and C**. Imp
 
 Built with Python and PySide6. Practice runs locally without a browser, web server, or paid API key. Internet is needed for initial dependency installation; preparing a new question with an external AI service is optional.
 
+## Easy installation (Windows)
+
+**[Download CodePracticeStudio-Setup-1.0.0.exe](https://github.com/SudhirSelvam/Code-Compiler/releases/download/v1.0.0/CodePracticeStudio-Setup-1.0.0.exe)** — one setup file, approximately 39 MB.
+
+1. Download the setup file from the link above or the [Releases page](https://github.com/SudhirSelvam/Code-Compiler/releases/latest).
+2. Double-click the downloaded file and follow the installer. You can choose the installation folder and an optional desktop shortcut.
+3. Open **CodePractice Studio** from the Start menu or desktop shortcut.
+
+Requires **64-bit Windows 10 or later**. **Python is included**: you do not need to install Python, download the source, or copy `_internal` separately. Java and C require a JDK or GCC/Clang respectively; check **Settings** after installation.
+
+The app installs for your Windows account without requiring administrator access. Uninstall it from Windows **Settings → Apps**. Saved questions and progress stay in `%LOCALAPPDATA%\CodePracticeStudio` when you uninstall. This release's setup executable is unsigned.
+
 ## Features
 
 - **Practice workspace:** resizable description, code, and result panels in a black and charcoal theme.
@@ -59,7 +71,21 @@ dist/CodePracticeStudio/
 
 The packaged UI and Python runner work offline. Java and C need their compilers installed separately. The bundled Python runner includes common modules such as `math`, `collections`, `heapq`, `itertools`, `json`, and `statistics`; third-party packages are not included. For another standard-library module, add an explicit import to `python_exec_runner.py` and rebuild, or run from source with your own Python environment.
 
-Built executables, virtual environments, and personal questions/progress are excluded from Git. Cloning this repository gives you the source project; build the app using the steps above.
+Built executables, virtual environments, and personal questions/progress are excluded from Git commits. Prebuilt setup executables are available as [GitHub Release downloads](https://github.com/SudhirSelvam/Code-Compiler/releases). Cloning the repository gives you the source project; use the build steps above if you want to create your own build.
+
+### Create a single setup file
+
+After building the portable app, install [NSIS 3](https://nsis.sourceforge.io/Download), or extract the portable `nsis-3.13.zip` distribution into `build/tools` so it contains `build/tools/nsis-3.13/makensis.exe`. Then run:
+
+```powershell
+.\.venv\Scripts\python.exe build_setup.py
+```
+
+This creates **`dist/installer/CodePracticeStudio-Setup-1.0.0.exe`**. Share just this setup executable; recipients do not need to copy `_internal` or the Python runner separately.
+
+Setup installs for the current user under `%LOCALAPPDATA%\Programs\CodePracticeStudio`, creates a Start menu shortcut, offers an optional desktop shortcut, and registers an uninstaller in Windows Settings. It includes Python; Java and C still need their own compiler installations. Uninstall removes the packaged application files and keeps saved questions, progress, and user-created files. This locally built setup is unsigned.
+
+The installer definition is in `CodePracticeStudio.nsi`; `build_setup.py` validates the portable folder and generates a file-specific uninstall list. Run its checks with `.\.venv\Scripts\python.exe -m unittest -v test_build_setup`.
 
 ## Add and solve a question
 
@@ -87,7 +113,7 @@ Editor drafts are kept in memory during the session. Use **Save code…** in the
 ## Run the checks
 
 ```powershell
-.\.venv\Scripts\python.exe -m unittest -v test_app
+.\.venv\Scripts\python.exe -m unittest -v test_app test_build_setup
 ```
 
 Checks use temporary storage and do not change your personal library. They cover question import and validation, editor drafts and keyboard behavior, syntax colors, opening/saving code, compile-only checks, sample/hidden results, timeouts, and progress-table resizing. Java execution is checked when a JDK is available; the bundled Python runner is checked when a packaged build exists in `dist`.
@@ -108,6 +134,9 @@ Code-Compiler/
 ├── question_format.py          # Question prompt, parser, validation
 ├── storage.py                  # Local question and attempt storage
 ├── test_app.py                 # Automated checks
+├── build_setup.py              # Build the single setup executable
+├── CodePracticeStudio.nsi      # Installer and uninstaller definition
+├── test_build_setup.py         # Installer build checks
 ├── assets/                     # Editable SVG and Windows icon
 ├── examples/                   # Example question package
 ├── requirements.txt
