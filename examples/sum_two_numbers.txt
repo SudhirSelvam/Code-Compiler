@@ -1,0 +1,89 @@
+[TITLE]
+Sum of Two Numbers
+[DIFFICULTY]
+Easy
+[TOPICS]
+Input and Output, Arithmetic
+[PROBLEM]
+Read two integers and print their sum.
+[CONSTRAINTS]
+-1,000,000,000 <= a, b <= 1,000,000,000
+[INPUT_FORMAT]
+One line containing two space-separated integers a and b.
+[OUTPUT_FORMAT]
+Print one integer: the sum of a and b.
+[SAMPLE_TESTS]
+[TEST]
+Input:
+3 4
+Output:
+7
+[/TEST]
+[TEST]
+Input:
+-2 8
+Output:
+6
+[/TEST]
+[/SAMPLE_TESTS]
+[HIDDEN_TESTS]
+[TEST]
+Input:
+0 0
+Output:
+0
+[/TEST]
+[TEST]
+Input:
+100 250
+Output:
+350
+[/TEST]
+[TEST]
+Input:
+-9 -6
+Output:
+-15
+[/TEST]
+[TEST]
+Input:
+999999999 1
+Output:
+1000000000
+[/TEST]
+[TEST]
+Input:
+-1000000000 500000000
+Output:
+-500000000
+[/TEST]
+[/HIDDEN_TESTS]
+[STARTER_CODE_JAVA]
+import java.util.Scanner;
+
+public class Main {
+    public static void main(String[] args) {
+        Scanner scanner = new Scanner(System.in);
+        long a = scanner.nextLong();
+        long b = scanner.nextLong();
+
+        // TODO: calculate the sum
+        System.out.println(0);
+    }
+}
+[STARTER_CODE_C]
+#include <stdio.h>
+
+int main(void) {
+    long long a, b;
+    if (scanf("%lld %lld", &a, &b) != 2) return 0;
+
+    // TODO: calculate the sum
+    printf("%lld\n", 0LL);
+    return 0;
+}
+[STARTER_CODE_PYTHON]
+a, b = map(int, input().split())
+
+# TODO: calculate the sum
+print(0)

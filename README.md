@@ -1,0 +1,116 @@
+<img src="assets/app.svg" alt="CodePractice Studio icon" width="72">
+
+# CodePractice Studio
+
+A native Windows desktop application for practicing **Python, Java, and C**. Import programming questions, solve them against sample and hidden tests, or use the standalone playground to open, edit, check, run, and save programs.
+
+Built with Python and PySide6. Practice runs locally without a browser, web server, or paid API key. Internet is needed for initial dependency installation; preparing a new question with an external AI service is optional.
+
+## Features
+
+- **Practice workspace:** resizable description, code, and result panels in a black and charcoal theme.
+- **Code editor:** line numbers, language-aware syntax colors, automatic bracket and quote pairing, selection wrapping, indentation, and Tab/Shift+Tab support.
+- **Test results:** green correct and red wrong cases, selection of the first failure, and input/output comparisons for visible samples. Hidden test contents stay private in the results screen.
+- **Error feedback:** wrong answers, execution errors, and time limit failures.
+- **Question import:** copy the included prompt, paste a tagged response, preview it, and save it. A working example is included.
+- **Code playground:** custom standard input, compile-only checks, standalone runs, and opening/saving UTF-8 `.py`, `.java`, and `.c` files. Opening asks before replacing unsaved code for that language.
+- **Progress:** locally saved submission summaries and a table that fills the available width.
+- **Application icon:** a custom code-bracket icon for the header, window, taskbar, and Windows executable.
+
+## Requirements
+
+To run or build from source, use **Windows with Python 3.10 or later**. Dependencies are listed in [requirements.txt](requirements.txt).
+
+| Language | Running from source | Packaged app |
+| --- | --- | --- |
+| Python | Project's Python environment | Bundled runner; no Python installation required |
+| Java | JDK with `java` and `javac` on `PATH` | Same JDK requirement |
+| C | GCC or Clang on `PATH` | Same compiler requirement |
+
+The **Settings** screen reports which language tools are available.
+
+## Run from source
+
+```powershell
+git clone https://github.com/SudhirSelvam/Code-Compiler.git
+cd Code-Compiler
+```
+
+Double-click **Start_CodePractice.bat**. It creates a virtual environment and installs dependencies before opening the app. Alternatively, run these commands in PowerShell:
+
+```powershell
+py -3 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe desktop_app.py
+```
+
+## Build and share the Windows application
+
+Close any running copy of the build you are replacing, then double-click **Build_Windows_Offline.bat**. The first build needs internet to install dependencies. The script builds the desktop app, embeds its icon, and bundles a separate Python runner.
+
+```text
+dist/CodePracticeStudio/
+├── CodePracticeStudio.exe
+├── python_exec_runner.exe
+└── _internal/
+```
+
+**Share the entire `dist/CodePracticeStudio` folder**, preferably as a ZIP. The recipient extracts it and starts `CodePracticeStudio.exe`. Keep both executables and everything inside `_internal` together. A build with a versioned name, such as `CodePracticeStudio-Latest`, follows the same rule.
+
+The packaged UI and Python runner work offline. Java and C need their compilers installed separately. The bundled Python runner includes common modules such as `math`, `collections`, `heapq`, `itertools`, `json`, and `statistics`; third-party packages are not included. For another standard-library module, add an explicit import to `python_exec_runner.py` and rebuild, or run from source with your own Python environment.
+
+Built executables, virtual environments, and personal questions/progress are excluded from Git. Cloning this repository gives you the source project; build the app using the steps above.
+
+## Add and solve a question
+
+1. Open **Add a question** and select **Load example**, or copy the prompt and ask an AI assistant to produce a question package.
+2. Paste the complete tagged package into the question box.
+3. Select **Parse question package**, review the preview, and select **Save question**.
+4. Open **Practice**, choose a question and language, and edit the starter program.
+5. Select **Run samples** to inspect visible cases, or **Submit solution** to check hidden cases and record progress.
+
+See [examples/sum_two_numbers.txt](examples/sum_two_numbers.txt) for the package format. It uses tags including `[TITLE]`, `[PROBLEM]`, `[SAMPLE_TESTS]`, `[HIDDEN_TESTS]`, and language-specific starter-code sections. Each test contains `[TEST]`, `Input:`, `Output:`, and `[/TEST]`.
+
+Programs must read standard input and print standard output. **Java must use `public class Main`.** In the playground, **Compile / Check** checks Python syntax or compiles Java/C without executing. **Run code** compiles if needed and shows output without judging it against a question.
+
+## Local data and backups
+
+| Mode | Questions and submission summaries |
+| --- | --- |
+| Source | `data/questions.json` and `data/attempts.json` in the project folder |
+| Packaged Windows app | `%LOCALAPPDATA%\CodePracticeStudio\questions.json` and `attempts.json` |
+
+The app creates these files when needed. They are not included in this repository or in a shared application folder. To transfer your library or progress, close the app on both computers, back up existing destination files, and copy the relevant JSON files to the destination's data folder.
+
+Editor drafts are kept in memory during the session. Use **Save code…** in the playground to keep source code on disk; submission history stores result summaries, not your code.
+
+## Run the checks
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest -v test_app
+```
+
+Checks use temporary storage and do not change your personal library. They cover question import and validation, editor drafts and keyboard behavior, syntax colors, opening/saving code, compile-only checks, sample/hidden results, timeouts, and progress-table resizing. Java execution is checked when a JDK is available; the bundled Python runner is checked when a packaged build exists in `dist`.
+
+## Execution limits
+
+This is a local, single-user learning app. Programs run on your computer in temporary folders with time limits, but **the runner is not a security sandbox**. Run code you trust. Do not expose the runner as a public service; multi-user execution requires stronger isolation and resource controls.
+
+Syntax highlighting uses lexical rules and naming patterns rather than a language server. It does not provide compiler-level symbol analysis or full code completion.
+
+## Project files
+
+```text
+Code-Compiler/
+├── desktop_app.py              # Desktop screens, editor, worker threads
+├── code_runner.py              # Python, Java, and C execution/checks
+├── python_exec_runner.py       # Python runner packaged with the app
+├── question_format.py          # Question prompt, parser, validation
+├── storage.py                  # Local question and attempt storage
+├── test_app.py                 # Automated checks
+├── assets/                     # Editable SVG and Windows icon
+├── examples/                   # Example question package
+├── requirements.txt
+├── Start_CodePractice.bat      # Launch from source
+└── Build_Windows_Offline.bat   # Build the portable Windows app
+```
