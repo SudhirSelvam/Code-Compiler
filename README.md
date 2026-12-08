@@ -8,9 +8,9 @@ Built with Python and PySide6. Practice runs locally without a browser, web serv
 
 ## Easy installation (Windows)
 
-**[Download CodePracticeStudio-Setup-1.0.0.exe](https://github.com/SudhirSelvam/Code-Compiler/releases/download/v1.0.0/CodePracticeStudio-Setup-1.0.0.exe)** — one setup file, approximately 39 MB.
+**[Download CodePracticeStudio-Setup-1.0.0.exe](https://github.com/SudhirSelvam/Code-Compiler/raw/refs/heads/main/installer/CodePracticeStudio-Setup-1.0.0.exe)** — one setup file, approximately 39 MB.
 
-1. Download the setup file from the link above or the [Releases page](https://github.com/SudhirSelvam/Code-Compiler/releases/latest).
+1. Download the setup file using the link above. It is also available in the [installer folder](installer); open the file there and select the download button.
 2. Double-click the downloaded file and follow the installer. You can choose the installation folder and an optional desktop shortcut.
 3. Open **CodePractice Studio** from the Start menu or desktop shortcut.
 
@@ -71,7 +71,7 @@ dist/CodePracticeStudio/
 
 The packaged UI and Python runner work offline. Java and C need their compilers installed separately. The bundled Python runner includes common modules such as `math`, `collections`, `heapq`, `itertools`, `json`, and `statistics`; third-party packages are not included. For another standard-library module, add an explicit import to `python_exec_runner.py` and rebuild, or run from source with your own Python environment.
 
-Built executables, virtual environments, and personal questions/progress are excluded from Git commits. Prebuilt setup executables are available as [GitHub Release downloads](https://github.com/SudhirSelvam/Code-Compiler/releases). Cloning the repository gives you the source project; use the build steps above if you want to create your own build.
+Temporary build output in `dist` and `build`, virtual environments, and personal questions/progress are excluded from Git commits. The tested single-file setup is included in [installer](installer) for easy installation. Use the build steps above if you want to create your own build.
 
 ### Create a single setup file
 
@@ -137,6 +137,7 @@ Code-Compiler/
 ├── build_setup.py              # Build the single setup executable
 ├── CodePracticeStudio.nsi      # Installer and uninstaller definition
 ├── test_build_setup.py         # Installer build checks
+├── installer/                  # Ready-to-install Windows setup executable
 ├── assets/                     # Editable SVG and Windows icon
 ├── examples/                   # Example question package
 ├── requirements.txt
