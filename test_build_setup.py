@@ -19,7 +19,7 @@ class SetupBuildTests(unittest.TestCase):
                 path.write_bytes(b"test")
 
             def compile_setup(*args, **kwargs):
-                output = root / "dist/installer/CodePracticeStudio-Setup-1.0.0.exe"
+                output = root / "dist/installer/CodePracticeStudio-Setup-1.1.0.exe"
                 output.write_bytes(b"MZ" + bytes(100_000))
 
             with patch.object(build_setup, "ROOT", root), patch("sys.argv", ["build_setup.py", "--app-dir", str(app)]), patch.object(build_setup.shutil, "which", return_value="makensis.exe"), patch.object(build_setup.subprocess, "run", side_effect=compile_setup) as compiler:

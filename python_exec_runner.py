@@ -25,6 +25,12 @@ import string
 
 
 def main() -> int:
+    if len(sys.argv) == 4 and sys.argv[1] == "--trace":
+        from dry_run import trace_python
+        solution, report = Path(sys.argv[2]).resolve(), Path(sys.argv[3]).resolve()
+        sys.stdin.reconfigure(encoding="utf-8")
+        sys.argv = [str(solution)]
+        return trace_python(solution, report)
     if len(sys.argv) != 2:
         print("Usage: python_exec_runner <solution.py>", file=sys.stderr)
         return 2

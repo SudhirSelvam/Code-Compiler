@@ -11,7 +11,7 @@ call ".venv\Scripts\activate.bat"
 python -m pip install -r requirements.txt
 if errorlevel 1 goto build_failed
 
-python -m PyInstaller --noconfirm --clean --onedir --windowed --name CodePracticeStudio --icon "assets\app.ico" --add-data "assets;assets" --add-data "examples;examples" desktop_app.py
+python -m PyInstaller --noconfirm --clean --onedir --windowed --name CodePracticeStudio --icon "assets\app.ico" --add-data "assets;assets" --add-data "examples;examples" --add-data "runners;runners" desktop_app.py
 if errorlevel 1 goto build_failed
 
 if not exist "build\python_runner" mkdir "build\python_runner"

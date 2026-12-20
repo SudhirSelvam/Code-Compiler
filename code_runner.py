@@ -30,11 +30,24 @@ def tool_status() -> dict[str, str | None]:
         "Java": shutil.which("java"),
         "javac": shutil.which("javac"),
         "C compiler": shutil.which("gcc") or shutil.which("clang"),
+        "C debugger (dry run)": shutil.which("gdb"),
     }
 
 
 def _clean_output(value: str) -> str:
     return value.replace("\r\n", "\n").strip()
+
+
+def python_command(source_path: Path) -> list[str]:
+    if not getattr(sys, "frozen", False):
+        return [sys.executable, str(source_path)]
+    bundled = Path(sys.executable).resolve().parent / "python_exec_runner.exe"
+    if bundled.is_file():
+        return [str(bundled), str(source_path)]
+    external = shutil.which("python") or shutil.which("py")
+    if external:
+        return [external, str(source_path)]
+    raise FileNotFoundError("The packaged Python runner is missing. Rebuild the desktop application.")
 
 
 def run_cases(language: str, source: str, cases: Iterable[dict[str, str]], timeout: int = 4, *, compile_only: bool = False) -> list[CaseResult]:
@@ -61,17 +74,10 @@ def run_cases(language: str, source: str, cases: Iterable[dict[str, str]], timeo
         if language == "Python":
             source_path = work / "solution.py"
             source_path.write_text(source, encoding="utf-8")
-            if getattr(sys, "frozen", False):
-                bundled_runner = Path(sys.executable).resolve().parent / "python_exec_runner.exe"
-                external_python = shutil.which("python") or shutil.which("py")
-                if bundled_runner.exists():
-                    run_command = [str(bundled_runner), str(source_path)]
-                elif external_python:
-                    run_command = [external_python, str(source_path)]
-                else:
-                    return failed_for_all("The packaged Python runner is missing. Rebuild the desktop application.")
-            else:
-                run_command = [sys.executable, str(source_path)]
+            try:
+                run_command = python_command(source_path)
+            except OSError as exc:
+                return failed_for_all(str(exc))
             compile_command = None
         elif language == "Java":
             source_path = work / "Main.java"

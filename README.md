@@ -8,17 +8,19 @@ Built with Python and PySide6. Practice runs locally without a browser, web serv
 
 ## Easy installation (Windows)
 
-**[Download CodePracticeStudio-Setup-1.0.0.exe](https://github.com/SudhirSelvam/Code-Compiler/raw/refs/heads/main/installer/CodePracticeStudio-Setup-1.0.0.exe)** — one setup file, approximately 39 MB.
+**[Download CodePracticeStudio-Setup-1.1.0.exe](https://github.com/SudhirSelvam/Code-Compiler/raw/refs/heads/main/installer/CodePracticeStudio-Setup-1.1.0.exe)** — one setup file, approximately 39 MB, including dry runs and editor shortcuts.
 
 1. Download the setup file using the link above. It is also available in the [installer folder](installer); open the file there and select the download button.
 2. Double-click the downloaded file and follow the installer. You can choose the installation folder and an optional desktop shortcut.
 3. Open **CodePractice Studio** from the Start menu or desktop shortcut.
 
-Requires **64-bit Windows 10 or later**. **Python is included**: you do not need to install Python, download the source, or copy `_internal` separately. Java and C require a JDK or GCC/Clang respectively; check **Settings** after installation.
+Requires **64-bit Windows 10 or later**. **Python is included**: you do not need to install Python, download the source, or copy `_internal` separately. Java requires a JDK (11 or newer for dry runs); C requires GCC/Clang, plus GDB for dry runs. Add these tools to `PATH`, restart the app, and check **Settings** after installation.
 
 The app installs for your Windows account without requiring administrator access. Uninstall it from Windows **Settings → Apps**. Saved questions and progress stay in `%LOCALAPPDATA%\CodePracticeStudio` when you uninstall. This release's setup executable is unsigned.
 
 ## Features
+
+Version **1.1.0** adds [step-by-step dry runs](#step-through-a-dry-run) for Python, Java, and C, plus [editor shortcuts](#editor-shortcuts), including **Ctrl+Alt+Up/Down** to add cursors. These features are included in the setup linked above.
 
 - **Practice workspace:** resizable description, code, and result panels in a black and charcoal theme.
 - **Code editor:** line numbers, language-aware syntax colors, automatic bracket and quote pairing, selection wrapping, indentation, and Tab/Shift+Tab support.
@@ -28,6 +30,8 @@ The app installs for your Windows account without requiring administrator access
 - **Code playground:** custom standard input, compile-only checks, standalone runs, and opening/saving UTF-8 `.py`, `.java`, and `.c` files. Opening asks before replacing unsaved code for that language.
 - **Progress:** locally saved submission summaries and a table that fills the available width.
 - **Application icon:** a custom code-bracket icon for the header, window, taskbar, and Windows executable.
+- **Dry run:** Python, Java, and C execution snapshots with line highlighting, local variable values, output, and forward/backward navigation. Practice uses visible samples or custom input; hidden inputs are never exposed.
+- **Keyboard shortcuts:** Ctrl+Alt+Up/Down multi-cursor editing, line moves/duplicates, comments, find/replace, file open/save, and grouped Undo/Redo. Press **F1** or the keyboard button to see all supported shortcuts.
 
 ## Requirements
 
@@ -81,9 +85,9 @@ After building the portable app, install [NSIS 3](https://nsis.sourceforge.io/Do
 .\.venv\Scripts\python.exe build_setup.py
 ```
 
-This creates **`dist/installer/CodePracticeStudio-Setup-1.0.0.exe`**. Share just this setup executable; recipients do not need to copy `_internal` or the Python runner separately.
+This creates **`dist/installer/CodePracticeStudio-Setup-1.1.0.exe`**. Share just this setup executable; recipients do not need to copy `_internal` or the Python runner separately.
 
-Setup installs for the current user under `%LOCALAPPDATA%\Programs\CodePracticeStudio`, creates a Start menu shortcut, offers an optional desktop shortcut, and registers an uninstaller in Windows Settings. It includes Python; Java and C still need their own compiler installations. Uninstall removes the packaged application files and keeps saved questions, progress, and user-created files. This locally built setup is unsigned.
+Setup installs for the current user under `%LOCALAPPDATA%\Programs\CodePracticeStudio`, creates a Start menu shortcut, offers an optional desktop shortcut, and registers an uninstaller in Windows Settings. It includes Python; Java and C still need their own compiler installations, and C dry runs also need GDB. Uninstall removes the packaged application files and keeps saved questions, progress, and user-created files. The setup is unsigned.
 
 The installer definition is in `CodePracticeStudio.nsi`; `build_setup.py` validates the portable folder and generates a file-specific uninstall list. Run its checks with `.\.venv\Scripts\python.exe -m unittest -v test_build_setup`.
 
@@ -99,6 +103,39 @@ See [examples/sum_two_numbers.txt](examples/sum_two_numbers.txt) for the package
 
 Programs must read standard input and print standard output. **Java must use `public class Main`.** In the playground, **Compile / Check** checks Python syntax or compiles Java/C without executing. **Run code** compiles if needed and shows output without judging it against a question.
 
+## Step through a dry run
+
+1. Choose a language and write a complete program in **Practice** or **Code playground**.
+2. Select **Dry run**, choose a visible sample or enter custom input, then select **Start dry run**.
+3. Use **Next**, **Previous**, **Restart**, and **Last step** to inspect the recorded execution. Gold values have changed from the preceding snapshot. The highlighted line has not executed yet; the final screen shows the last captured locals and final output.
+
+| Language | Dry-run requirements |
+| --- | --- |
+| Python | Included with the packaged application |
+| Java | JDK 11 or newer, with `java` and `javac` on `PATH` |
+| C | GCC/Clang and **GDB** on `PATH`; restart the app after installing them |
+
+Dry run **executes your code once** and replays up to 400 snapshots; file and network actions still occur. Use trusted local code. Values belong to the current function, and large collections are abbreviated. C values before initialization are undefined, C values use the debugger's textual format, and C output appears on the final step.
+
+## Editor shortcuts
+
+| Keys | Action |
+| --- | --- |
+| Ctrl+Alt+Up / Down | Add a cursor above / below; edits and clipboard operations apply to the cursors |
+| Escape | Clear extra cursors |
+| Alt+Up / Down | Move current or selected lines |
+| Shift+Alt+Up / Down | Duplicate current or selected lines |
+| Ctrl+/ | Comment / uncomment |
+| Tab / Shift+Tab | Indent / unindent |
+| Ctrl+F; F3 / Shift+F3 | Find; next / previous match |
+| Ctrl+H | Replace all occurrences as one undoable action |
+| Ctrl+S / Ctrl+O | Save code / open source in the playground |
+| Ctrl+C / X / V | Copy / cut / paste |
+| Ctrl+Z; Ctrl+Y or Ctrl+Shift+Z | Undo / redo |
+| Ctrl+A | Select all |
+| Ctrl+Left / Right; Ctrl+Home / End | Move by word; start / end of file (Shift extends selection) |
+| F1 | Shortcut guide |
+
 ## Local data and backups
 
 | Mode | Questions and submission summaries |
@@ -113,10 +150,10 @@ Editor drafts are kept in memory during the session. Use **Save code…** in the
 ## Run the checks
 
 ```powershell
-.\.venv\Scripts\python.exe -m unittest -v test_app test_build_setup
+.\.venv\Scripts\python.exe -m unittest -v test_app test_build_setup test_dry_run test_editor_shortcuts
 ```
 
-Checks use temporary storage and do not change your personal library. They cover question import and validation, editor drafts and keyboard behavior, syntax colors, opening/saving code, compile-only checks, sample/hidden results, timeouts, and progress-table resizing. Java execution is checked when a JDK is available; the bundled Python runner is checked when a packaged build exists in `dist`.
+Checks use temporary storage and do not change your personal library. They cover question import and validation, editor drafts and keyboard behavior, syntax colors, opening/saving code, compile-only checks, sample/hidden results, timeouts, progress-table resizing, dry-run playback and limits, and multi-cursor editing with grouped undo/redo. Java execution is checked when a JDK is available; C dry runs are checked when a compiler and GDB are available. The bundled Python runner is checked when a packaged build exists in `dist`.
 
 ## Execution limits
 
@@ -130,10 +167,14 @@ Syntax highlighting uses lexical rules and naming patterns rather than a languag
 Code-Compiler/
 ├── desktop_app.py              # Desktop screens, editor, worker threads
 ├── code_runner.py              # Python, Java, and C execution/checks
+├── dry_run.py                  # Bounded execution tracing
+├── runners/TraceRunner.java    # JDK debugger helper for Java dry runs
 ├── python_exec_runner.py       # Python runner packaged with the app
 ├── question_format.py          # Question prompt, parser, validation
 ├── storage.py                  # Local question and attempt storage
 ├── test_app.py                 # Automated checks
+├── test_dry_run.py             # Tracing, playback, and visible-sample privacy checks
+├── test_editor_shortcuts.py    # Multi-cursor editing and shortcut checks
 ├── build_setup.py              # Build the single setup executable
 ├── CodePracticeStudio.nsi      # Installer and uninstaller definition
 ├── test_build_setup.py         # Installer build checks

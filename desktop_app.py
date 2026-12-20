@@ -7,14 +7,16 @@ from html import escape
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QIODevice, QRect, QSaveFile, Qt, QThread, Signal
-from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QSyntaxHighlighter, QTextCharFormat, QTextCursor
+from PySide6.QtGui import QAction, QColor, QFont, QIcon, QPainter, QSyntaxHighlighter, QTextCharFormat, QTextCursor, QTextFormat, QTextDocument
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
+    QDialog,
     QFrame,
     QFileDialog,
     QHBoxLayout,
     QHeaderView,
+    QInputDialog,
     QLabel,
     QListWidget,
     QListWidgetItem,
@@ -28,11 +30,13 @@ from PySide6.QtWidgets import (
     QTableWidget,
     QTableWidgetItem,
     QTextBrowser,
+    QTextEdit,
     QVBoxLayout,
     QWidget,
 )
 
 from code_runner import CaseResult, run_cases, tool_status
+from dry_run import TraceResult, run_trace
 from question_format import PackageFormatError, format_prompt, parse_package
 from storage import delete_question, list_attempts, list_questions, save_attempt, save_question
 
@@ -67,9 +71,13 @@ class LineNumberArea(QWidget):
 
 class CodeEditor(QPlainTextEdit):
     pairs = {"(": ")", "[": "]", "{": "}", '"': '"', "'": "'"}
+    save_requested = Signal()
+    open_requested = Signal()
 
     def __init__(self):
         super().__init__()
+        self._extra_cursors = []
+        self._search_text = ""
         self.line_numbers = LineNumberArea(self)
         self.line_numbers.setAccessibleName("Line numbers")
         self.blockCountChanged.connect(self.update_line_number_width)
@@ -77,7 +85,250 @@ class CodeEditor(QPlainTextEdit):
         self.cursorPositionChanged.connect(self.line_numbers.update)
         self.update_line_number_width()
 
+    def clear_extra_cursors(self) -> None:
+        if self._extra_cursors:
+            self._extra_cursors = []
+            self.setExtraSelections([])
+            self.viewport().update()
+
+    def setPlainText(self, text: str) -> None:
+        if hasattr(self, "_extra_cursors"):
+            self.clear_extra_cursors()
+        super().setPlainText(text)
+
+    def clear(self) -> None:
+        self.clear_extra_cursors()
+        super().clear()
+
+    def mousePressEvent(self, event) -> None:
+        self.clear_extra_cursors()
+        super().mousePressEvent(event)
+
+    def paintEvent(self, event) -> None:
+        super().paintEvent(event)
+        if self._extra_cursors:
+            painter = QPainter(self.viewport())
+            painter.setPen(QColor("#6ee7d0"))
+            for cursor in self._extra_cursors:
+                rect = self.cursorRect(cursor)
+                painter.drawLine(rect.topLeft(), rect.bottomLeft())
+
+    def mark_cursors(self) -> None:
+        # Merge overlapping selections before they can edit the same text twice.
+        groups = []
+        cursors = [(True, QTextCursor(self.textCursor()))] + [(False, QTextCursor(c)) for c in self._extra_cursors]
+        for primary, cursor in sorted(cursors, key=lambda item: item[1].selectionStart()):
+            start, end = cursor.selectionStart(), cursor.selectionEnd()
+            if groups and start <= groups[-1][1].selectionEnd():
+                old_primary, old = groups[-1]
+                merged = QTextCursor(self.document())
+                merged.setPosition(old.selectionStart())
+                merged.setPosition(max(end, old.selectionEnd()), QTextCursor.MoveMode.KeepAnchor)
+                groups[-1] = (primary or old_primary, merged)
+            else:
+                groups.append((primary, cursor))
+        self.setTextCursor(next(cursor for primary, cursor in groups if primary))
+        self._extra_cursors = [cursor for primary, cursor in groups if not primary]
+        selections = []
+        for cursor in self._extra_cursors:
+            selection = QTextEdit.ExtraSelection()
+            selection.cursor = cursor
+            selection.format.setBackground(QColor("#35536d"))
+            selections.append(selection)
+        self.setExtraSelections(selections)
+        self.viewport().update()
+
+    def add_vertical_cursor(self, direction) -> None:
+        cursors = [self.textCursor(), *self._extra_cursors]
+        edge = min if direction == QTextCursor.MoveOperation.Up else max
+        cursor = QTextCursor(edge(cursors, key=lambda item: item.position()))
+        cursor.clearSelection()
+        if cursor.movePosition(direction):
+            self._extra_cursors.append(cursor)
+            self.mark_cursors()
+
+    def move_lines(self, down: bool, duplicate: bool) -> None:
+        self.clear_extra_cursors()
+        cursor = self.textCursor()
+        selected = cursor.hasSelection()
+        column = cursor.positionInBlock()
+        first = self.document().findBlock(cursor.selectionStart())
+        last = self.document().findBlock(max(cursor.selectionStart(), cursor.selectionEnd() - 1))
+        start, end = first.position(), last.position() + last.length() - 1
+        edit = QTextCursor(self.document())
+        edit.setPosition(start)
+        edit.setPosition(end, QTextCursor.MoveMode.KeepAnchor)
+        text = edit.selectedText().replace("\u2029", "\n")
+        size = end - start
+        edit.beginEditBlock()
+        if duplicate:
+            edit.setPosition(end if down else start)
+            edit.insertText("\n" + text if down else text + "\n")
+            new_start = end + 1 if down else start
+        else:
+            neighbor = last.next() if down else first.previous()
+            if not neighbor.isValid():
+                edit.endEditBlock()
+                return
+            if down:
+                edit.setPosition(start)
+                edit.setPosition(neighbor.position() + neighbor.length() - 1, QTextCursor.MoveMode.KeepAnchor)
+                new_start = start + neighbor.length()
+                edit.insertText(neighbor.text() + "\n" + text)
+            else:
+                edit.setPosition(neighbor.position())
+                edit.setPosition(end, QTextCursor.MoveMode.KeepAnchor)
+                new_start = neighbor.position()
+                edit.insertText(text + "\n" + neighbor.text())
+        edit.endEditBlock()
+        cursor.setPosition(new_start)
+        if selected:
+            cursor.setPosition(new_start + size, QTextCursor.MoveMode.KeepAnchor)
+        else:
+            cursor.setPosition(new_start + min(column, cursor.block().length() - 1))
+        self.setTextCursor(cursor)
+
+    def toggle_comment(self) -> None:
+        cursor = self.textCursor()
+        numbers = set()
+        for selection in (cursor, *self._extra_cursors):
+            first = self.document().findBlock(selection.selectionStart()).blockNumber()
+            last = self.document().findBlock(max(selection.selectionStart(), selection.selectionEnd() - 1)).blockNumber()
+            numbers.update(range(first, last + 1))
+        blocks = [self.document().findBlockByNumber(i) for i in sorted(numbers)]
+        prefix = "#" if self.document().property("language") == "Python" else "//"
+        nonempty = [block.text().lstrip() for block in blocks if block.text().strip()]
+        uncomment = bool(nonempty) and all(text.startswith(prefix) for text in nonempty)
+        cursor.beginEditBlock()
+        for block in blocks:
+            text = block.text()
+            indent = len(text) - len(text.lstrip(" \t"))
+            edit = QTextCursor(block)
+            edit.setPosition(block.position() + indent)
+            if uncomment and text[indent:].startswith(prefix):
+                count = len(prefix) + int(text[indent + len(prefix):].startswith(" "))
+                edit.movePosition(QTextCursor.MoveOperation.Right, QTextCursor.MoveMode.KeepAnchor, count)
+                edit.removeSelectedText()
+            elif not uncomment:
+                edit.insertText(prefix + " ")
+        cursor.endEditBlock()
+        self.setTextCursor(cursor)
+        if self._extra_cursors:
+            self.mark_cursors()
+
+    def find_next(self, backwards: bool = False) -> None:
+        if not self._search_text:
+            return
+        self.clear_extra_cursors()
+        flags = QTextDocument.FindFlag.FindBackward if backwards else QTextDocument.FindFlag(0)
+        old = self.textCursor()
+        if not self.find(self._search_text, flags):
+            self.moveCursor(QTextCursor.MoveOperation.End if backwards else QTextCursor.MoveOperation.Start)
+            if not self.find(self._search_text, flags):
+                self.setTextCursor(old)
+                QApplication.beep()
+
+    def find_text(self, replace: bool = False) -> None:
+        text, accepted = QInputDialog.getText(self, "Replace all" if replace else "Find", "Find text:", text=self.textCursor().selectedText() or self._search_text)
+        if not accepted or not text:
+            return
+        self._search_text = text
+        if not replace:
+            self.find_next()
+            return
+        replacement, accepted = QInputDialog.getText(self, "Replace all", "Replace with:")
+        if not accepted:
+            return
+        self.clear_extra_cursors()
+        transaction = QTextCursor(self.document())
+        transaction.beginEditBlock()
+        cursor = self.document().find(text, 0)
+        count = 0
+        while not cursor.isNull():
+            cursor.insertText(replacement)
+            count += 1
+            cursor = self.document().find(text, cursor)
+        transaction.endEditBlock()
+        QMessageBox.information(self, "Replace all", f"Replaced {count} occurrence(s).")
+
+    def edit_multiple(self, event) -> None:
+        self.mark_cursors()
+        cursors = [(0, QTextCursor(self.textCursor()))] + [(i + 1, QTextCursor(c)) for i, c in enumerate(self._extra_cursors)]
+        control = bool(event.modifiers() & Qt.KeyboardModifier.ControlModifier) and not bool(event.modifiers() & Qt.KeyboardModifier.AltModifier)
+        if control and event.key() in (Qt.Key.Key_C, Qt.Key.Key_X):
+            pieces = [c.selectedText().replace("\u2029", "\n") if c.hasSelection() else c.block().text() for _, c in sorted(cursors, key=lambda item: item[1].position())]
+            QApplication.clipboard().setText("\n".join(pieces))
+            if event.key() == Qt.Key.Key_C:
+                return
+        pasted = QApplication.clipboard().text().replace("\r\n", "\n") if control and event.key() == Qt.Key.Key_V else ""
+        lines = pasted.split("\n")
+        paste_values = {index: lines[i] if len(lines) == len(cursors) else pasted for i, (index, _) in enumerate(sorted(cursors, key=lambda item: item[1].position()))}
+        transaction = QTextCursor(self.document())
+        transaction.beginEditBlock()
+        updated = {}
+        for index, cursor in sorted(cursors, key=lambda item: item[1].selectionStart(), reverse=True):
+            if control and event.key() == Qt.Key.Key_V:
+                cursor.insertText(paste_values[index])
+            elif control and event.key() == Qt.Key.Key_X:
+                if not cursor.hasSelection():
+                    block = cursor.block()
+                    start, end = block.position(), block.position() + block.length() - 1
+                    if block.next().isValid():
+                        end += 1
+                    elif start:
+                        start -= 1
+                    cursor.setPosition(start)
+                    cursor.setPosition(end, QTextCursor.MoveMode.KeepAnchor)
+                cursor.removeSelectedText()
+            else:
+                self.setTextCursor(cursor)
+                self.edit_key(event)
+                cursor = QTextCursor(self.textCursor())
+            updated[index] = cursor
+        transaction.endEditBlock()
+        self.setTextCursor(updated[0])
+        self._extra_cursors = [updated[i] for i in range(1, len(updated))]
+        self.mark_cursors()
+
     def keyPressEvent(self, event) -> None:
+        modifiers = event.modifiers()
+        control, alt, shift = (bool(modifiers & flag) for flag in (Qt.KeyboardModifier.ControlModifier, Qt.KeyboardModifier.AltModifier, Qt.KeyboardModifier.ShiftModifier))
+        if control and not alt and event.key() in (Qt.Key.Key_F, Qt.Key.Key_H):
+            self.find_text(event.key() == Qt.Key.Key_H and not self.isReadOnly())
+            return
+        if event.key() == Qt.Key.Key_F3:
+            self.find_next(shift)
+            return
+        if self.isReadOnly():
+            super().keyPressEvent(event)
+            return
+        if control and not alt and event.key() in (Qt.Key.Key_S, Qt.Key.Key_O):
+            (self.save_requested if event.key() == Qt.Key.Key_S else self.open_requested).emit()
+            return
+        if control and not alt and event.key() in (Qt.Key.Key_Z, Qt.Key.Key_Y):
+            self.clear_extra_cursors()
+            self.redo() if event.key() == Qt.Key.Key_Y or shift else self.undo()
+            return
+        if control and alt and event.key() in (Qt.Key.Key_Up, Qt.Key.Key_Down):
+            self.add_vertical_cursor(QTextCursor.MoveOperation.Up if event.key() == Qt.Key.Key_Up else QTextCursor.MoveOperation.Down)
+            return
+        if alt and not control and event.key() in (Qt.Key.Key_Up, Qt.Key.Key_Down):
+            self.move_lines(event.key() == Qt.Key.Key_Down, shift)
+            return
+        if control and not alt and event.key() == Qt.Key.Key_Slash:
+            self.toggle_comment()
+            return
+        if event.key() == Qt.Key.Key_Escape and self._extra_cursors:
+            self.clear_extra_cursors()
+            return
+        if control and not alt and event.key() == Qt.Key.Key_A:
+            self.clear_extra_cursors()
+        if self._extra_cursors:
+            self.edit_multiple(event)
+        else:
+            self.edit_key(event)
+
+    def edit_key(self, event) -> None:
         # shortcut: character-based pairing; use language tokens for string/comment-aware editing.
         if self.isReadOnly() or event.modifiers() & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.AltModifier | Qt.KeyboardModifier.MetaModifier):
             super().keyPressEvent(event)
@@ -209,6 +460,7 @@ class CodeHighlighter(QSyntaxHighlighter):
         if language == self.language:
             return
         self.language = language
+        self.document().setProperty("language", language)
         comment = r"\#.*" if language == "Python" else r"//.*"
         multiline = re.escape('"""') + "|" + re.escape("'''") if language == "Python" else r"/\*"
         self.tokens = re.compile(
@@ -267,6 +519,179 @@ class CodeHighlighter(QSyntaxHighlighter):
                 elif self.call.match(text, position):
                     kind = "function"
             paint(match.start(), position, kind)
+
+
+class DryRunWorker(QThread):
+    def __init__(self, language: str, source: str, stdin: str):
+        super().__init__()
+        self.language, self.source, self.stdin = language, source, stdin
+        self.result = TraceResult()
+
+    def run(self) -> None:
+        try:
+            self.result = run_trace(self.language, self.source, self.stdin)
+        except Exception as exc:
+            self.result = TraceResult(error=str(exc))
+
+
+class DryRunDialog(QDialog):
+    def __init__(self, parent, language: str, source: str, stdin: str = "", samples=None):
+        super().__init__(parent)
+        self.setWindowTitle(f"Dry run · {language}")
+        self.resize(1150, 780)
+        self.setMinimumSize(900, 650)
+        self.language, self.source = language, source
+        self.samples = samples or []
+        self.worker = None
+        self.steps = []
+        self.result = TraceResult()
+        self.index = 0
+        layout = QVBoxLayout(self)
+        note = QLabel("Runs your program once, then replays recorded steps. Variables are shown before the highlighted line. Normal file/network actions still happen.")
+        if language == "C":
+            note.setText(note.text() + " C requires GCC/Clang and GDB. Values are undefined until initialized; C output appears at completion.")
+        note.setWordWrap(True)
+        layout.addWidget(note)
+        input_row = QHBoxLayout()
+        self.input_choice = QComboBox()
+        self.input_choice.addItems([f"Sample {i + 1}" for i in range(len(self.samples))] + ["Custom input"])
+        self.input_choice.currentIndexChanged.connect(self.choose_input)
+        input_row.addWidget(self.input_choice)
+        self.start_button = QPushButton("Start dry run")
+        self.start_button.setObjectName("primary")
+        self.start_button.clicked.connect(self.start_trace)
+        input_row.addWidget(self.start_button)
+        layout.addLayout(input_row)
+        self.input = QPlainTextEdit()
+        self.input.setPlaceholderText("Standard input for this dry run")
+        self.input.setMaximumHeight(85)
+        self.input.setPlainText(self.samples[0].get("input", "") if self.samples else stdin)
+        layout.addWidget(self.input)
+        columns = QSplitter(Qt.Orientation.Horizontal)
+        self.code = CodeEditor()
+        self.code.setObjectName("code_editor")
+        self.code.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+        self.code.setReadOnly(True)
+        self.highlighter = CodeHighlighter(self.code.document())
+        self.highlighter.set_language(language)
+        self.code.setPlainText(source)
+        columns.addWidget(self.code)
+        details = QWidget()
+        details_layout = QVBoxLayout(details)
+        details_layout.setContentsMargins(0, 0, 0, 0)
+        details_layout.addWidget(QLabel("Current function locals · changed values appear in gold"))
+        self.variables = QTableWidget(0, 3)
+        self.variables.setHorizontalHeaderLabels(["Name", "Type", "Value"])
+        self.variables.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.variables.verticalHeader().setVisible(False)
+        self.variables.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        self.variables.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        details_layout.addWidget(self.variables, 2)
+        details_layout.addWidget(QLabel("Output (C appears at completion)" if language == "C" else "Output so far"))
+        self.output = QPlainTextEdit()
+        self.output.setReadOnly(True)
+        details_layout.addWidget(self.output, 1)
+        columns.addWidget(details)
+        columns.setSizes([680, 470])
+        layout.addWidget(columns, 1)
+        self.status = QLabel("Choose input, then start. Up to 400 execution snapshots are recorded.")
+        self.status.setWordWrap(True)
+        layout.addWidget(self.status)
+        controls = QHBoxLayout()
+        self.position = QLabel("No trace yet")
+        controls.addWidget(self.position, 1)
+        self.first = QPushButton("Restart")
+        self.previous = QPushButton("◀ Previous")
+        self.next = QPushButton("Next ▶")
+        self.last = QPushButton("Last step")
+        for button, action in [(self.first, lambda: self.show_step(0)), (self.previous, lambda: self.show_step(self.index - 1)), (self.next, lambda: self.show_step(self.index + 1)), (self.last, lambda: self.show_step(len(self.steps) - 1))]:
+            button.clicked.connect(action)
+            button.setEnabled(False)
+            controls.addWidget(button)
+        layout.addLayout(controls)
+
+    def choose_input(self, index: int) -> None:
+        self.input.setPlainText(self.samples[index].get("input", "") if index < len(self.samples) else "")
+
+    def start_trace(self) -> None:
+        if self.worker and self.worker.isRunning():
+            return
+        for widget in (self.start_button, self.input_choice, self.input, self.first, self.previous, self.next, self.last):
+            widget.setEnabled(False)
+        self.status.setText("Recording execution…")
+        self.variables.setRowCount(0)
+        self.output.clear()
+        self.worker = DryRunWorker(self.language, self.source, self.input.toPlainText())
+        self.worker.finished.connect(self.trace_ready)
+        self.worker.start()
+
+    def trace_ready(self) -> None:
+        self.load_trace(self.worker.result)
+
+    def load_trace(self, result: TraceResult) -> None:
+        self.result = result
+        self.steps = list(result.steps)
+        if self.steps:
+            self.steps.append({**self.steps[-1], "event": "finished", "output": result.output})
+        for widget in (self.start_button, self.input_choice, self.input):
+            widget.setEnabled(True)
+        self.status.setText(("Stopped: " + result.error[:240]) if result.error else f"Recorded {len(result.steps)} snapshots. Move forward or backward to inspect execution.")
+        self.status.setToolTip(result.error)
+        self.code.setExtraSelections([])
+        if self.steps:
+            self.show_step(0)
+        else:
+            self.position.setText("No execution steps")
+            self.output.setPlainText(result.error or result.output or "No executable lines were recorded.")
+
+    def show_step(self, index: int) -> None:
+        if not 0 <= index < len(self.steps):
+            return
+        self.index = index
+        step = self.steps[index]
+        previous = self.steps[index - 1].get("locals", {}) if index else {}
+        values = step.get("locals", {})
+        self.variables.setRowCount(len(values))
+        for row, (name, value) in enumerate(values.items()):
+            for col, text in enumerate((name, value["type"], value["value"])):
+                item = QTableWidgetItem(text)
+                item.setToolTip(text)
+                if previous.get(name) != value:
+                    item.setForeground(QColor("#f3d98b"))
+                self.variables.setItem(row, col, item)
+        block = self.code.document().findBlockByNumber(step["line"] - 1)
+        if block.isValid():
+            selection = QTextEdit.ExtraSelection()
+            selection.cursor = QTextCursor(block)
+            selection.format.setBackground(QColor("#45402b"))
+            selection.format.setProperty(QTextFormat.Property.FullWidthSelection, True)
+            self.code.setExtraSelections([selection])
+            self.code.setTextCursor(QTextCursor(block))
+            self.code.ensureCursorVisible()
+        finished = step.get("event") == "finished"
+        label = "Execution finished · last captured variables" if finished else ("Returning from" if step.get("event") == "return" else "Before") + f" line {step['line']} · {step['function']}"
+        self.position.setText(f"Step {index + 1}/{len(self.steps)} · {label}")
+        text = step.get("output", "")
+        if finished and self.result.error:
+            text += "\n" + self.result.error
+        self.output.setPlainText(text)
+        self.first.setEnabled(index > 0)
+        self.previous.setEnabled(index > 0)
+        self.next.setEnabled(index + 1 < len(self.steps))
+        self.last.setEnabled(index + 1 < len(self.steps))
+
+    def reject(self) -> None:
+        if self.worker and self.worker.isRunning():
+            self.status.setText("Please wait for the bounded trace recording to finish before closing.")
+            return
+        super().reject()
+
+    def closeEvent(self, event) -> None:
+        if self.worker and self.worker.isRunning():
+            self.status.setText("Please wait for the bounded trace recording to finish before closing.")
+            event.ignore()
+            return
+        super().closeEvent(event)
 
 
 class RunnerWorker(QThread):
@@ -404,6 +829,15 @@ class CodePracticeWindow(QMainWindow):
             button.clicked.connect(lambda checked=False, i=index: self.show_page(i))
             side.addWidget(button)
             self.nav_buttons.append(button)
+        shortcuts = QPushButton("⌨")
+        shortcuts.setToolTip("Keyboard shortcuts (F1)")
+        shortcuts.setAccessibleName("Keyboard shortcuts")
+        shortcuts.clicked.connect(self.show_shortcuts)
+        side.addWidget(shortcuts)
+        self.shortcuts_action = QAction("Keyboard shortcuts", self)
+        self.shortcuts_action.setShortcut("F1")
+        self.shortcuts_action.triggered.connect(self.show_shortcuts)
+        self.addAction(self.shortcuts_action)
         side.addStretch(1)
         local_note = QLabel("●  Local workspace")
         local_note.setObjectName("local_status")
@@ -461,6 +895,9 @@ class CodePracticeWindow(QMainWindow):
         self.submit_button = QPushButton("✓  Submit solution")
         self.submit_button.setObjectName("primary")
         self.submit_button.clicked.connect(lambda: self.start_run(True))
+        self.dry_run_button = QPushButton("▷  Dry run")
+        self.dry_run_button.clicked.connect(lambda: self.show_dry_run(False))
+        question_row.addWidget(self.dry_run_button)
         question_row.addWidget(self.run_button)
         question_row.addWidget(self.submit_button)
         layout.addLayout(question_row)
@@ -495,6 +932,8 @@ class CodePracticeWindow(QMainWindow):
         controls.addWidget(self.language_combo)
         right_layout.addLayout(controls)
         self.editor = CodeEditor()
+        self.editor.save_requested.connect(lambda: self.save_source(self.editor, self.language_combo.currentText()))
+        self.editor.open_requested.connect(self.open_source_shortcut)
         self.editor.setObjectName("code_editor")
         self.editor.setPlaceholderText("Write your code here…")
         self.editor.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
@@ -552,6 +991,9 @@ class CodePracticeWindow(QMainWindow):
         self.playground_save = QPushButton("Save code…")
         self.playground_save.clicked.connect(self.save_playground_code)
         controls.addWidget(self.playground_save)
+        self.playground_dry_run = QPushButton("▷  Dry run")
+        self.playground_dry_run.clicked.connect(lambda: self.show_dry_run(True))
+        controls.addWidget(self.playground_dry_run)
         self.playground_compile = QPushButton("Compile / Check")
         self.playground_compile.setProperty("tone", "compile")
         self.playground_compile.clicked.connect(lambda: self.start_playground(True))
@@ -562,6 +1004,8 @@ class CodePracticeWindow(QMainWindow):
         controls.addWidget(self.playground_run)
         layout.addLayout(controls)
         self.playground_editor = CodeEditor()
+        self.playground_editor.save_requested.connect(self.save_playground_code)
+        self.playground_editor.open_requested.connect(self.open_playground_code)
         self.playground_editor.setObjectName("code_editor")
         self.playground_editor.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
         self.playground_highlighter = CodeHighlighter(self.playground_editor.document())
@@ -612,7 +1056,7 @@ class CodePracticeWindow(QMainWindow):
         if self.playground_worker and self.playground_worker.isRunning():
             return
         self._playground_compile_only = compile_only
-        for widget in (self.playground_compile, self.playground_run, self.playground_language, self.playground_open):
+        for widget in (self.playground_compile, self.playground_run, self.playground_language, self.playground_open, self.playground_dry_run):
             widget.setEnabled(False)
         self.playground_output.clear()
         self.playground_status.setText("Checking code…" if compile_only else "Running code…")
@@ -634,8 +1078,22 @@ class CodePracticeWindow(QMainWindow):
         else:
             self.playground_status.setText("Program finished successfully")
             self.playground_output.setPlainText(result.actual or "(no output)")
-        for widget in (self.playground_compile, self.playground_run, self.playground_language, self.playground_open):
+        for widget in (self.playground_compile, self.playground_run, self.playground_language, self.playground_open, self.playground_dry_run):
             widget.setEnabled(True)
+
+    def show_dry_run(self, playground: bool) -> None:
+        worker = self.playground_worker if playground else self.worker
+        if worker and worker.isRunning():
+            return
+        editor = self.playground_editor if playground else self.editor
+        language = (self.playground_language if playground else self.language_combo).currentText()
+        if not editor.toPlainText().strip():
+            QMessageBox.information(self, "Dry run", "Enter your code first.")
+            return
+        samples = [] if playground else (self.current_question or {}).get("samples", [])
+        stdin = self.playground_input.toPlainText() if playground else ""
+        self.dry_run_dialog = DryRunDialog(self, language, editor.toPlainText(), stdin, samples)
+        self.dry_run_dialog.exec()
 
     def open_playground_code(self) -> None:
         if self.playground_worker and self.playground_worker.isRunning():
@@ -674,18 +1132,53 @@ class CodePracticeWindow(QMainWindow):
 
     def save_playground_code(self) -> None:
         language = self.playground_language.currentText()
-        filename, file_filter = {"Python": ("solution.py", "Python (*.py)"), "Java": ("Main.java", "Java (*.java)"), "C": ("solution.c", "C (*.c)")}[language]
-        path, _ = QFileDialog.getSaveFileName(self, "Save code", self._playground_paths.get(language, filename), file_filter)
+        path = self.save_source(self.playground_editor, language, self._playground_paths.get(language, ""))
         if not path:
-            return
-        target = QSaveFile(path)
-        content = self.playground_editor.toPlainText().encode("utf-8")
-        if not target.open(QIODevice.OpenModeFlag.WriteOnly) or target.write(content) != len(content) or not target.commit():
-            QMessageBox.critical(self, "Could not save code", target.errorString())
             return
         self.playground_status.setText(f"Saved: {path}")
         self._playground_saved[language] = self.playground_editor.toPlainText()
         self._playground_paths[language] = path
+
+    def save_source(self, editor: CodeEditor, language: str, initial_path: str = "") -> str:
+        if language not in ("Python", "Java", "C"):
+            return ""
+        filename, file_filter = {"Python": ("solution.py", "Python (*.py)"), "Java": ("Main.java", "Java (*.java)"), "C": ("solution.c", "C (*.c)")}[language]
+        path, _ = QFileDialog.getSaveFileName(self, "Save code", initial_path or filename, file_filter)
+        if not path:
+            return ""
+        target = QSaveFile(path)
+        content = editor.toPlainText().encode("utf-8")
+        if not target.open(QIODevice.OpenModeFlag.WriteOnly) or target.write(content) != len(content) or not target.commit():
+            QMessageBox.critical(self, "Could not save code", target.errorString())
+            return ""
+        return path
+
+    def open_source_shortcut(self) -> None:
+        self.show_page(5)
+        self.open_playground_code()
+
+    def show_shortcuts(self) -> None:
+        rows = [
+            ("Ctrl+Alt+Up / Down", "Add a cursor on the line above / below"),
+            ("Escape", "Clear extra cursors"),
+            ("Alt+Up / Down", "Move the current or selected lines"),
+            ("Shift+Alt+Up / Down", "Duplicate the current or selected lines"),
+            ("Ctrl+/", "Comment / uncomment selected lines"),
+            ("Tab / Shift+Tab", "Indent / unindent"),
+            ("Ctrl+F", "Find text"),
+            ("F3 / Shift+F3", "Find next / previous"),
+            ("Ctrl+H", "Replace all occurrences (one Undo)"),
+            ("Ctrl+S", "Save the editor code to a file"),
+            ("Ctrl+O", "Open source code in the playground"),
+            ("Ctrl+C / X / V", "Copy / cut / paste; supports extra cursors"),
+            ("Ctrl+Z / Ctrl+Y or Ctrl+Shift+Z", "Undo / redo"),
+            ("Ctrl+A", "Select all"),
+            ("Ctrl+Left / Right", "Move by word (Shift extends selection)"),
+            ("Ctrl+Home / End", "Go to the start / end of the file"),
+            ("F1", "Show this guide"),
+        ]
+        table = "<table cellpadding='5'>" + "".join(f"<tr><td><b>{escape(keys)}</b></td><td>{escape(action)}</td></tr>" for keys, action in rows) + "</table>"
+        QMessageBox.information(self, "Keyboard shortcuts", table)
 
     def make_add_page(self) -> QWidget:
         page, layout = self.page_container("Add a question", "Paste one structured GPT response. The app separates it and checks the format.")
@@ -922,6 +1415,7 @@ class CodePracticeWindow(QMainWindow):
             self.editor.setEnabled(False)
             self.run_button.setEnabled(False)
             self.submit_button.setEnabled(False)
+            self.dry_run_button.setEnabled(False)
             self._loading_question = False
             return
 
@@ -950,6 +1444,7 @@ class CodePracticeWindow(QMainWindow):
         self.editor.setEnabled(bool(languages))
         self.run_button.setEnabled(bool(languages))
         self.submit_button.setEnabled(bool(languages))
+        self.dry_run_button.setEnabled(bool(languages))
         if languages:
             language = self.language_combo.currentText()
             self.highlighter.set_language(language)
@@ -974,6 +1469,7 @@ class CodePracticeWindow(QMainWindow):
         self.clear_results()
         self.run_button.setEnabled(False)
         self.submit_button.setEnabled(False)
+        self.dry_run_button.setEnabled(False)
         self.question_combo.setEnabled(False)
         self.language_combo.setEnabled(False)
         for button in self.nav_buttons:
@@ -1021,6 +1517,7 @@ class CodePracticeWindow(QMainWindow):
         self.show_case_result(selected)
         self.run_button.setEnabled(True)
         self.submit_button.setEnabled(True)
+        self.dry_run_button.setEnabled(bool(self.current_question))
         self.question_combo.setEnabled(True)
         self.language_combo.setEnabled(True)
         for button in self.nav_buttons:
@@ -1062,7 +1559,8 @@ class CodePracticeWindow(QMainWindow):
         self.results_text.setHtml("".join(parts))
 
     def closeEvent(self, event) -> None:
-        if any(worker and worker.isRunning() for worker in (self.worker, self.playground_worker)):
+        trace_worker = getattr(getattr(self, "dry_run_dialog", None), "worker", None)
+        if any(worker and worker.isRunning() for worker in (self.worker, self.playground_worker, trace_worker)):
             QMessageBox.information(self, "Code running", "Wait for the current code run or check to finish before closing.")
             event.ignore()
             return

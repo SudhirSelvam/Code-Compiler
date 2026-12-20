@@ -48,7 +48,7 @@ def main() -> None:
         f"/DAPP_SIZE_KB={sum(path.stat().st_size for path in files) // 1024}",
         str(ROOT / "CodePracticeStudio.nsi"),
     ], cwd=ROOT, check=True)
-    installer = output / "CodePracticeStudio-Setup-1.0.0.exe"
+    installer = output / "CodePracticeStudio-Setup-1.1.0.exe"
     if not installer.is_file() or installer.stat().st_size < 100_000:
         raise RuntimeError("Installer output is missing or incomplete.")
     print(f"Setup ready: {installer} ({installer.stat().st_size / 1024 / 1024:.1f} MB)")

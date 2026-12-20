@@ -11,7 +11,7 @@ SetCompressor /SOLID lzma
 !endif
 
 !define APP_NAME "CodePractice Studio"
-!define APP_VERSION "1.0.0"
+!define APP_VERSION "1.1.0"
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\CodePracticeStudio"
 
 Name "${APP_NAME}"
@@ -21,7 +21,7 @@ InstallDirRegKey HKCU "${UNINSTALL_KEY}" "InstallLocation"
 BrandingText "${APP_NAME}"
 Icon "assets\app.ico"
 UninstallIcon "assets\app.ico"
-VIProductVersion "1.0.0.0"
+VIProductVersion "1.1.0.0"
 VIAddVersionKey /LANG=1033 "ProductName" "${APP_NAME}"
 VIAddVersionKey /LANG=1033 "FileDescription" "${APP_NAME} Setup"
 VIAddVersionKey /LANG=1033 "FileVersion" "${APP_VERSION}"
