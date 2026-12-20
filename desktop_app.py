@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 import sys
-import keyword
 import re
+from difflib import unified_diff
 from html import escape
 from pathlib import Path
 
@@ -36,6 +36,7 @@ from PySide6.QtWidgets import (
 )
 
 from code_runner import CaseResult, run_cases, tool_status
+from autocorrect import LANGUAGE_KEYWORDS, suggest_corrections
 from dry_run import TraceResult, run_trace
 from question_format import PackageFormatError, format_prompt, parse_package
 from storage import delete_question, list_attempts, list_questions, save_attempt, save_question
@@ -438,11 +439,7 @@ class CodeHighlighter(QSyntaxHighlighter):
               "punctuation": "#dac78f", "directive": "#c792ea"}
     controls = set("if else elif for while do return break continue switch case default try catch except finally throw throws raise yield await async with match".split())
     types = set("void int long short double float char boolean bool byte unsigned signed size_t String Integer Long Double Float Character Boolean Object Scanner System List ArrayList Map HashMap Set HashSet Math str list dict tuple set bytes complex".split())
-    language_keywords = {
-        "Python": set(keyword.kwlist),
-        "Java": set("abstract assert boolean break byte case catch char class const continue default do double else enum extends final finally float for if implements import instanceof int interface long native new package private protected public record return sealed short static strictfp super switch synchronized this throw throws transient try var void volatile while".split()),
-        "C": set("auto break case char const continue default do double else enum extern float for goto if inline int long register restrict return short signed sizeof static struct switch typedef union unsigned void volatile while _Bool _Complex _Atomic".split()),
-    }
+    language_keywords = LANGUAGE_KEYWORDS
     call = re.compile(r"\s*\(")
     delimiters = {1: "*/", 2: '"""', 3: "'''"}
 
@@ -994,6 +991,10 @@ class CodePracticeWindow(QMainWindow):
         self.playground_dry_run = QPushButton("▷  Dry run")
         self.playground_dry_run.clicked.connect(lambda: self.show_dry_run(True))
         controls.addWidget(self.playground_dry_run)
+        self.playground_autocorrect = QPushButton("Autocorrect…")
+        self.playground_autocorrect.setToolTip("Preview offline typo and simple syntax corrections before applying")
+        self.playground_autocorrect.clicked.connect(self.autocorrect_playground)
+        controls.addWidget(self.playground_autocorrect)
         self.playground_compile = QPushButton("Compile / Check")
         self.playground_compile.setProperty("tone", "compile")
         self.playground_compile.clicked.connect(lambda: self.start_playground(True))
@@ -1056,7 +1057,7 @@ class CodePracticeWindow(QMainWindow):
         if self.playground_worker and self.playground_worker.isRunning():
             return
         self._playground_compile_only = compile_only
-        for widget in (self.playground_compile, self.playground_run, self.playground_language, self.playground_open, self.playground_dry_run):
+        for widget in (self.playground_compile, self.playground_run, self.playground_language, self.playground_open, self.playground_dry_run, self.playground_autocorrect):
             widget.setEnabled(False)
         self.playground_output.clear()
         self.playground_status.setText("Checking code…" if compile_only else "Running code…")
@@ -1078,8 +1079,60 @@ class CodePracticeWindow(QMainWindow):
         else:
             self.playground_status.setText("Program finished successfully")
             self.playground_output.setPlainText(result.actual or "(no output)")
-        for widget in (self.playground_compile, self.playground_run, self.playground_language, self.playground_open, self.playground_dry_run):
+        for widget in (self.playground_compile, self.playground_run, self.playground_language, self.playground_open, self.playground_dry_run, self.playground_autocorrect):
             widget.setEnabled(True)
+
+    def autocorrect_playground(self) -> None:
+        if self.playground_worker and self.playground_worker.isRunning():
+            return
+        source = self.playground_editor.toPlainText()
+        language = self.playground_language.currentText()
+        try:
+            corrected, notes = suggest_corrections(language, source)
+        except ValueError as exc:
+            QMessageBox.information(self, "Autocorrect", str(exc))
+            return
+        if corrected == source:
+            self.start_playground(True)
+            return
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Autocorrect · review changes")
+        dialog.resize(850, 650)
+        layout = QVBoxLayout(dialog)
+        note = QLabel("Review offline name and syntax suggestions. Ambiguous names and logic errors need your judgment; declare undefined variables with your intended values. Applying checks compilation without running or saving code. Ctrl+Z undoes all changes.")
+        note.setWordWrap(True)
+        layout.addWidget(note)
+        preview = QPlainTextEdit()
+        preview.setReadOnly(True)
+        preview.setFont(self.playground_editor.font())
+        preview.setPlainText("\n".join(notes) + "\n\n" + "".join(unified_diff(
+            [line + "\n" for line in source.splitlines()], [line + "\n" for line in corrected.splitlines()],
+            fromfile="Original", tofile="Suggested", lineterm="\n")))
+        layout.addWidget(preview)
+        buttons = QHBoxLayout()
+        buttons.addStretch()
+        cancel = QPushButton("Cancel")
+        cancel.clicked.connect(dialog.reject)
+        buttons.addWidget(cancel)
+        apply = QPushButton("Apply corrections")
+        apply.setObjectName("primary")
+        apply.clicked.connect(dialog.accept)
+        buttons.addWidget(apply)
+        layout.addLayout(buttons)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        if source != self.playground_editor.toPlainText() or language != self.playground_language.currentText():
+            self.playground_status.setText("Code changed while previewing · run Autocorrect again.")
+            return
+        self.playground_editor.clear_extra_cursors()
+        cursor = self.playground_editor.textCursor()
+        cursor.beginEditBlock()
+        cursor.select(QTextCursor.SelectionType.Document)
+        cursor.insertText(corrected)
+        cursor.endEditBlock()
+        self.playground_editor.setTextCursor(cursor)
+        self.playground_output.clear()
+        self.start_playground(True)
 
     def show_dry_run(self, playground: bool) -> None:
         worker = self.playground_worker if playground else self.worker
